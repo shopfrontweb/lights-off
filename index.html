@@ -1,0 +1,430 @@
+<!doctype html>
+<html lang="en"><head><meta charset="utf-8">
+<meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+<meta name="theme-color" content="#000000"><meta name="robots" content="noindex">
+<title>barira</title>
+<link rel="icon" href="data:,">
+<style>
+*{box-sizing:border-box;margin:0}
+html,body{height:100%;background:#000;overflow:hidden;overscroll-behavior:none;-webkit-user-select:none;user-select:none;-webkit-tap-highlight-color:transparent}
+canvas.full{position:fixed;inset:0;width:100%;height:100%;touch-action:none}
+#over{pointer-events:none}
+#ui{position:fixed;left:0;right:0;bottom:0;display:flex;flex-direction:column;align-items:center;gap:14px;padding:0 16px calc(16px + env(safe-area-inset-bottom));pointer-events:none}
+#ui.mid{top:0;justify-content:center;padding-bottom:0}
+#ui.ask{top:56%}
+#ui>*{animation:in 1.400s ease both}
+@keyframes in{from{opacity:0}}
+button{pointer-events:auto;background:none;border:0;min-height:48px;padding:8px 18px;cursor:pointer;display:flex;align-items:center;justify-content:center;touch-action:manipulation}
+button:focus-visible{outline:1px solid #ff9a4a;outline-offset:2px;border-radius:6px}
+.row{display:flex;align-items:center;justify-content:center;gap:26px;min-height:96px}
+canvas.pen{display:block;max-width:100%}
+.shake{animation:shake .45s linear!important}
+@keyframes shake{20%{transform:translate(-9px,2px)}40%{transform:translate(8px,-3px)}60%{transform:translate(-6px,2px)}80%{transform:translate(4px,0)}}
+#film{width:min(94vw,560px);aspect-ratio:16/9;min-height:200px;border:0;background:#000;pointer-events:auto;box-shadow:0 0 90px rgba(255,130,50,.22)}
+#plain{color:#e9dcc0;font:18px/1.7 Georgia,serif;padding:32px 24px;max-width:34em;margin:auto;height:100%;overflow:auto;user-select:text}
+@media (prefers-reduced-motion:reduce){.shake{animation:none!important}}
+</style></head><body>
+<canvas id="gl" class="full"></canvas><canvas id="over" class="full"></canvas><div id="ui" aria-live="polite"></div>
+<script>
+'use strict';
+/* ================= WORDS: change these =================
+   Lowercase letters, numbers and . , ' ? ! ( ) - only.
+   The five *starred* words are the hidden question. Keep them in this order: will you be my girlfriend */
+const LETTER = [
+  ["barira,",
+   "hamari pehli baat dexter ki thi. rita ke baare mein, i think. theek se yaad nahi.",
+   "but i remember you didn't block me. aik mahina, phir do. idk, it made me feel special.",
+   "log kehte hain tum mean lagti ho. laken tum nahi ho. tum mere saath bohat kind ho."],
+  ["tumne kaha koi favourite memory yaad nahi aati. koi baat nahi. we *will* make one.",
+   "skating mujhe nahi aati. agar *you* teach me, main tumhe pakar ke nahi girunga. akela girunga. promise.",
+   "(yeh daagh khane ka hai. tum samjhogi.)"],
+  ["main perfect nahi hoon. i might not *be* your type. i'm not even emo.",
+   "but i still love you, and that's *my* whole point.",
+   "yeh woh letter nahi jo log apni *girlfriend* ko likhte hain.",
+   "abhi nahi.",
+   "- arsh"]
+];
+const NO_LINES = ["wrong button.", "match phir se jalaun?", "mr whiskers saw that.", "i'll bring khana.", "okay real talk. agar no hai toh it's okay, just tell me. we're still good."];
+const SONG = 'K3Qzzggn--s';               // official youtube upload (88rising)
+
+/* ================= the pen =================
+   Every letter is a set of pen strokes (baseline y=0, up is negative). The nib is flat, so strokes swell and thin
+   with direction, ink gathers where the pen lands. Lowercase only. */
+const GLYPH = {
+a:["M7 -8.5C5 -10.5 .5 -9.5 .5 -4.5C.5 .5 5 1 7 -3M7.3 -9.5C7 -5 6.8 -.5 9 0",9],b:["M1 -18C1 -12 .8 -5 1 0M1 -5C2 -10.5 8 -11 8 -5C8 1 2.5 1 1 -2",9],
+c:["M7.5 -8C5.5 -10.5 .5 -9.5 .5 -4.5C.5 .8 5.5 .8 8 -1.8",8.5],d:["M7 -8C4.5 -10.5 .5 -9 .5 -4.5C.5 .8 5.5 1 7 -3M7.5 -18C7.2 -11 7 -3 8.6 0",9],
+e:["M.8 -5C4 -4.6 7.5 -5.5 7 -8C6.3 -10.6 .5 -10 .5 -4.5C.5 .8 5.5 .8 8 -1.8",8.5],f:["M7.5 -16.5C5.5 -19 3.2 -17.5 3.2 -13C3.2 -8 3.2 -4 3 0M.3 -9.5L6.5 -9.8",7],
+g:["M7 -8.5C5 -10.5 .5 -9.5 .5 -4.5C.5 .3 5.5 .5 7 -3.5M7.3 -9.5C7 -4 7.8 3 6 6C4.5 8 1 7 .5 5",8.5],h:["M1 -18C1 -12 .8 -6 1 0M1 -5C2.5 -10 7 -11 7.2 -6C7.3 -4 7 -2 7.6 0",8.5],
+i:["M1.5 -9.5C1.3 -6 1 -2 2.4 0M1.6 -13.8L1.8 -13.2",3.8],j:["M3 -9.5C3 -3 3.6 4 2 6.3C.8 7.8 -1 7 -1.4 5.6M3.1 -13.8L3.3 -13.2",4.8],
+k:["M1 -18C1 -12 .8 -6 1 0M7 -9.8C5 -7.5 3 -5.8 1.2 -4.8C3.5 -4 5.5 -2 7.8 0",8],l:["M1.5 -18C1.4 -12 .8 -2 2.6 0",3.8],
+m:["M1 -9.5C1.1 -6 1 -3 1 0M1 -5C2 -10 6 -11 6 -6L6 0M6 -5C7 -10 11 -11 11.2 -6C11.3 -3.5 11 -1.5 11.8 0",12.8],n:["M1 -9.5C1.1 -6 1 -3 1 0M1 -5C2.5 -10 7 -11 7.2 -6C7.3 -4 7 -2 7.8 0",8.8],
+o:["M4.5 -9.7C1 -9.7 .3 -6 .5 -4C1 .8 7.6 1 8 -4.5C8.2 -8.5 6 -10 4 -9.5",9],p:["M1 -9.5C1.2 -4 1 2 .8 7M1 -5C2 -10.5 8 -11 8 -5C8 1 2.5 1 1 -2",9],
+q:["M7 -8.5C5 -10.5 .5 -9.5 .5 -4.5C.5 .3 5.5 .5 7 -3.5M7.3 -9.5C7.2 -4 7 2 7.3 7L9 5",9],r:["M1 -9.5C1.2 -6 1 -3 1 0M1 -5C2 -8.5 4 -10.5 6.3 -9",6.6],
+s:["M6.3 -8.3C4.5 -10.5 .8 -9.5 1 -7.3C1.2 -4.8 6.8 -5.2 6.6 -2.3C6.3 .8 2 .8 .3 -1.5",7.4],t:["M3 -15C3 -10 2.4 -3 3.2 -1.2C3.9 .5 6 0 6.8 -1M.2 -9.8L6.3 -10.1",7],
+u:["M1 -9.5C.8 -5 .6 .3 3.7 .2C6 .1 7 -3 7.2 -5M7.4 -9.5C7.2 -6 7 -2 8.4 0",9],v:["M.5 -9.5C1.8 -6 3 -3 4 0C5 -3.5 6 -6.5 7.5 -9.6",8],
+w:["M.5 -9.5C1 -5.5 1.8 -2.5 2.8 0C4 -3 4.8 -5.5 5.6 -7.8C6.4 -5 7.2 -2.5 8.3 0C9.5 -3.5 10.3 -6.5 11 -9.6",11.6],x:["M.8 -9.5C3 -6.5 5 -3 7.3 0M7 -9.6C5 -6.5 3 -3 .5 0",8],
+y:["M1 -9.5C.9 -5 1 -1 4 -1C6 -1 7 -4 7.2 -6M7.4 -9.5C7.2 -4 8 3 6 6C4.5 8 1.5 7.2 .8 5.3",8.5],z:["M.8 -9.3L7 -9.6C5 -6 2.8 -3 .5 0L7.6 -.4",8],
+'.':["M1.2 -.7L1.5 -.3",3],',':["M1.8 -1C2 .8 1.4 2.2 .4 3.2",3.4],"'":["M1.5 -17.5L1 -13.8",3],'?':["M.8 -14.5C2 -18.5 8 -18 7.4 -13.5C7 -10.5 4 -9.5 4 -5.5M4 -.8L4.2 -.4",8.5],'!':["M1.6 -17.5L1.4 -5M1.4 -.8L1.6 -.4",3.5],
+'(':["M4.5 -18C.5 -13 .5 -3 4.5 3",5.5],')':["M.8 -18C4.800 -13 4.800 -3 .8 3",5.5],'-':["M.8 -5.500L6 -5.800",7],
+'0':["M5 -15C0 -14 0 0 5 0C10 0 10 -15 5 -15",10],'1':["M2 -12L5 -15L4.500 0",7],'2':["M1 -12C2 -17 9 -16 8 -11C7 -7 3 -3 1 0L9 -.5",10],
+'3':["M1.500 -14C5 -17 9 -14 7.500 -11C6.500 -9 4 -8.500 4 -8.500C9 -9 10 -4 7 -1C5 1 2 0 1 -2",10],'4':["M6 -15L1 -5L10 -5.500M7.500 -9L7 1",11],
+'5':["M8.500 -15L3 -14.500L2 -8.500C6 -11 10 -7 8 -3C6.500 1 2.500 0 1 -1.500",10],'6':["M7.500 -15C2 -11 0 -4 3 -.8C6 1.500 9.500 -2 8 -5.500C6.500 -8.500 3 -7 2 -4",10],
+'7':["M1 -14.500L9 -15L4 0",10],'8':["M8 -13C6 -17 1 -15 2 -11.500C3 -8 9 -7 8.500 -3C8 1 1.500 1 1.500 -3C1.500 -7 8 -9 8 -13",10],'9':["M8.500 -11C8 -16 2 -16 1.500 -11.500C1 -7 7 -7 8.500 -11L7 0",10]
+};
+const NSVG = 'http://www.w3.org/2000/svg', strokeCache = {};
+function strokes(d) {                      // path text -> lists of evenly spaced points
+  if (strokeCache[d]) return strokeCache[d];
+  return strokeCache[d] = d.split(/(?=M)/).filter(Boolean).map(part => {
+    const p = document.createElementNS(NSVG, 'path'); p.setAttribute('d', part);
+    const n = Math.max(2, Math.ceil(p.getTotalLength() / .45)), L = p.getTotalLength(), out = [];
+    for (let i = 0; i <= n; i++) { const q = p.getPointAtLength(L * i / n); out.push([q.x, q.y]); }
+    return out;
+  });
+}
+let penSeed = 11; const prnd = () => (penSeed = (penSeed * 48271) % 2147483647) / 2147483647 - .5;
+/* inks one list of points. w is the nib width in pen units */
+function ink(c, pts, w) {
+  const n = pts.length, press = .92 + prnd() * .22, ph = prnd() * 9; let lx, ly, lw;
+  for (let i = 0; i < n; i++) {
+    const a = pts[Math.max(0, i - 1)], b = pts[Math.min(n - 1, i + 1)], dir = Math.atan2(b[1] - a[1], b[0] - a[0]);
+    const nib = .5 + .62 * Math.abs(Math.sin(dir - .62)), k = i / (n - 1), tip = Math.min(1, .62 + k * 7, .38 + (1 - k) * 6);
+    const r = w * nib * press * tip * (1 + .09 * Math.sin(i * .5 + ph)) / 2, [x, y] = pts[i];
+    if (i) { const m = Math.ceil(Math.hypot(x - lx, y - ly) / .22); for (let j = 1; j <= m; j++) { const t = j / m; c.beginPath(); c.arc(lx + (x - lx) * t, ly + (y - ly) * t, lw + (r - lw) * t, 0, 7); c.fill(); } }
+    lx = x; ly = y; lw = r;
+  }
+}
+const SLANT = .17;
+const wordWidth = w => [...w].reduce((n, ch) => { if (!GLYPH[ch]) throw new Error(`the pen has no "${ch}" (in "${w}")`); return n + GLYPH[ch][1] + 1.1; }, 0);
+/* writes a word with its baseline starting at x,y */
+function penWord(c, word, x, y, s = 1, w = 1.75) {
+  let pen = 0; const lean = SLANT + prnd() * .05, rise = prnd() * .05;
+  [...word].forEach(ch => {
+    const [d, gw] = GLYPH[ch], sx = 1 + prnd() * .1, sy = 1 + prnd() * .13, dy = prnd() * 1.1, bend = prnd() * .7, ph = prnd() * 8;
+    const put = ([px, py]) => { const X = pen + px * sx + bend * Math.sin(py * .3 + ph), Y = py * sy + dy + pen * rise; return [x + (X - Y * lean) * s, y + Y * s]; };
+    const all = strokes(d).map(pts => pts.map(put));
+    all.forEach(pts => ink(c, pts, w * s));
+    pen += gw + 1.1;
+  });
+  return pen * s;
+}
+/* a drawing made with the same pen */
+function penDraw(c, d, x, y, s = 1, w = 1.5) {
+  strokes(d).forEach(pts => { const ph = prnd() * 9; ink(c, pts.map(([a, b]) => [x + (a + .5 * Math.sin(b * .2 + ph)) * s, y + (b + .5 * Math.sin(a * .2 + ph)) * s]), w * s); });
+}
+/* breaks text into lines; *word* marks a word. returns [{w, x, y, mark}] and the height used */
+function layout(text, width, size, line) {
+  const out = []; let x = 0, y = 0;
+  text.split(' ').forEach(raw => {
+    const mark = /^\*.*\*[.,]?$/.test(raw), w = raw.replace(/\*/g, ''), ww = wordWidth(w) * size;
+    if (x && x + ww > width) { x = 0; y += line; }
+    out.push({w, x, y, ww, mark}); x += ww + (6.2 + prnd() * 1.6) * size;
+  });
+  return {words: out, h: y + line};
+}
+
+/* ================= helpers ================= */
+const $ = q => document.querySelector(q), ui = $('#ui');
+const wait = s => new Promise(r => setTimeout(r, s * 1000));
+const clamp = (v, a = 0, b = 1) => Math.min(b, Math.max(a, v)), lerp = (a, b, k) => a + (b - a) * k, ease = k => k * k * (3 - 2 * k);
+let seed = 7; const rnd = () => (seed = (seed * 16807) % 2147483647) / 2147483647;
+let W, H, D;
+const tweens = new Set();
+const tween = (dur, fn) => new Promise(done => tweens.add({t: 0, dur, fn, done}));
+function canvas(w, h) { const c = document.createElement('canvas'); c.width = Math.ceil(w * D); c.height = Math.ceil(h * D); const x = c.getContext('2d'); x.scale(D, D); return [c, x]; }
+const buzz = p => navigator.vibrate && navigator.vibrate(p);
+
+/* ================= state ================= */
+const S = {t: 0, F: [0, 0], T: [0, 0], lean: 0, L: 0, reach: 102, amb: 0, sheet: -1, read: null, gust: 0, lit: false};
+const sheets = [];                         // {tex, hgt, w, h, x, y, r, words}
+let A = null, B = null;                    // sheet on top, sheet underneath
+
+/* ================= paper, wax and ink ================= */
+const [noiseC] = (() => { D = 1; const [c, x] = canvas(256, 256), im = x.createImageData(256, 256); for (let i = 0; i < 65536; i++) { const v = rnd() * 255; im.data.set([v, v, v, 255], i * 4); } x.putImageData(im, 0, 0); return [c]; })();
+function paperBase(x, z, w, h, tone) {
+  x.fillStyle = tone; x.fillRect(0, 0, w, h); z.fillStyle = '#808080'; z.fillRect(0, 0, w, h);
+  x.save(); x.globalCompositeOperation = 'multiply'; x.globalAlpha = .1; x.imageSmoothingEnabled = true;
+  x.drawImage(noiseC, 0, 0, 5, 9, 0, 0, w, h); x.drawImage(noiseC, 40, 0, 14, 26, 0, 0, w, h); x.restore();
+  for (let i = 0; i < 90; i++) { x.strokeStyle = `rgba(96,66,30,${.05 + rnd() * .1})`; x.lineWidth = .5; const a = rnd() * w, b = rnd() * h, t = rnd() * 6; x.beginPath(); x.moveTo(a, b); x.quadraticCurveTo(a + 5 * Math.cos(t), b + 5 * Math.sin(t), a + 9 * Math.cos(t + .6), b + 9 * Math.sin(t + .6)); x.stroke(); }
+  const e = x.createRadialGradient(w / 2, h / 2, Math.min(w, h) * .35, w / 2, h / 2, Math.hypot(w, h) * .56); e.addColorStop(0, 'rgba(120,80,30,0)'); e.addColorStop(1, 'rgba(96,56,16,.42)'); x.fillStyle = e; x.fillRect(0, 0, w, h);
+}
+/* a crease: one side catches the light, the other loses it */
+function crease(x, z, x1, y1, x2, y2, wide, deep) {
+  const a = Math.atan2(y2 - y1, x2 - x1), L = Math.hypot(x2 - x1, y2 - y1);
+  z.save(); z.translate(x1, y1); z.rotate(a);
+  const g = z.createLinearGradient(0, -wide, 0, wide); g.addColorStop(0, 'rgba(0,0,0,0)'); g.addColorStop(.5, `rgba(0,0,0,${deep})`); g.addColorStop(1, 'rgba(0,0,0,0)');
+  z.fillStyle = g; z.fillRect(0, -wide, L, wide * 2); z.restore();
+  x.save(); x.strokeStyle = `rgba(90,58,24,${deep * .5})`; x.lineWidth = .7; x.beginPath(); x.moveTo(x1, y1); x.lineTo(x2, y2); x.stroke(); x.restore();
+}
+function stain(x, cx, cy, r) {
+  for (const [dx, dy, k] of [[0, 0, 1], [r * .95, r * .55, .3], [-r * .8, r * .9, .17]]) {
+    x.fillStyle = 'rgba(150,92,18,.24)'; x.strokeStyle = 'rgba(120,66,10,.34)'; x.lineWidth = 1.200; x.beginPath();
+    for (let i = 0; i <= 40; i++) { const a = i / 40 * Math.PI * 2, q = r * k * (1 + .07 * Math.sin(a * 3 + k * 9) + .04 * Math.sin(a * 7)); x[i ? 'lineTo' : 'moveTo'](cx + dx + q * Math.cos(a), cy + dy + q * Math.sin(a)); }
+    x.fill(); x.stroke();
+  }
+}
+function soft(z, w, h, px, draw) { const k = 1 / px, c = document.createElement('canvas'); c.width = Math.ceil(w * k); c.height = Math.ceil(h * k); const g = c.getContext('2d'); g.scale(k, k); draw(g); z.save(); z.imageSmoothingEnabled = true; z.imageSmoothingQuality = 'high'; z.drawImage(c, 0, 0, c.width / k, c.height / k); z.restore(); }
+const BUNNY = "M-7 -20C-14 -38 -9 -46 -6 -44C-2 -42 -2 -30 -2 -21M7 -20C14 -38 9 -46 6 -44C2 -42 2 -30 2 -21M-8 -19C-14 -14 -13 -4 -6 -1C-2 0 2 0 6 -1C13 -4 14 -14 8 -19C4 -22 -4 -22 -8 -19M-5 -11L-5 -9M5 -11L5 -9M-1 -7L1 -7L0 -6L-1 -7M0 -6C0 -4 -3 -3 -4 -5M0 -6C0 -4 3 -3 4 -5M-7 -1C-10 8 -9 14 -6 16L6 16C9 14 10 8 7 -1";
+const FRINGE = "M-8 -19C-2 -20 6 -16 11 -9M-7 -19C0 -19 6 -14 10 -7M-5 -20C1 -20 7 -16 12 -11M-3 -20C3 -20 9 -16 12 -13";
+const BOARD = "M-32 17C-27 21 27 21 32 17M-20 21C-23 22 -22 26 -19 25C-17 24 -17 21 -20 21M20 21C17 22 18 26 21 25C23 24 23 21 20 21";
+const INK = '#17182c';
+
+/* writes the paragraphs on a sheet, shrinking the hand until they fit */
+function writeSheet(paras, w, h, extra = 0) {
+  const m = 24, inner = w - m * 2; let s = W > 700 ? 1.400 : 1.260, plan, end;
+  for (;; s -= .03) {
+    penSeed = 11; let y = m + 20 * s; plan = [];
+    for (const p of paras) { const l = layout(p, inner, s, 27 * s); l.words.forEach(o => plan.push({...o, x: m + o.x, y: y + o.y})); y += l.h + 13 * s; }
+    end = y - 8 * s + extra; if (end < h - 18 || s < .5) break;
+  }
+  return {s, plan, end};
+}
+function letterSheet(i) {
+  const w = Math.min(W - 18, 470), full = Math.min(H - 84, 700), h = Math.min(full, Math.max(...LETTER.map((p, k) => writeSheet(p, w, full, k ? 0 : 58).end)) + 22), [c, x] = canvas(w, h), [hc, z] = canvas(w, h);
+  seed = 100 + i * 37; paperBase(x, z, w, h, '#e8dabb');
+  crease(x, z, 0, h / 3, w, h / 3 + 2, 7, .2); crease(x, z, 0, h * 2 / 3, w, h * 2 / 3 - 2, 7, .2);
+  soft(z, w, h, 14, g => { for (let k = 0; k < 16; k++) { g.fillStyle = `rgba(${k % 2 ? '255,255,255' : '0,0,0'},.16)`; g.beginPath(); g.ellipse(rnd() * w, rnd() * h, 30 + rnd() * 90, 8 + rnd() * 26, rnd() * 3, 0, 7); g.fill(); } });   // soft waves, so the page isn't perfectly flat
+  const {s, plan} = writeSheet(LETTER[i], w, h, i === 0 ? 58 : 0);
+  if (i === 1) stain(x, w * .72, h * .8, 30);
+  x.fillStyle = INK; const words = [];
+  plan.forEach(o => { penSeed = 1 + Math.abs(Math.round(o.x * 97 + o.y * 31 + i * 7)); o.seed = penSeed; penWord(x, o.w, o.x, o.y, s); words.push({...o, s, sheet: i, lit: 0}); });
+  if (i === 0) { penSeed = 5; penDraw(x, BUNNY + BOARD, w - 62, h - 50, .95, 1.200); }
+  return {c, hc, w, h, words};
+}
+function wax(x, z, cx, cy, r) {
+  const blob = (g, k, ph = 0) => { g.beginPath(); for (let i = 0; i <= 60; i++) { const a = i / 60 * Math.PI * 2, q = r * k * (1 + .05 * Math.sin(a * 3 + 1 + ph) + .035 * Math.sin(a * 5 + 2) + .02 * Math.sin(a * 9)); g[i ? 'lineTo' : 'moveTo'](cx + q * Math.cos(a), cy + q * Math.sin(a)); } };
+  x.save(); x.shadowColor = 'rgba(30,8,0,.7)'; x.shadowBlur = 8 * D; x.shadowOffsetY = 3 * D; x.fillStyle = '#8c0a12'; blob(x, 1.120); x.fill(); x.restore();
+  for (let k = 0; k <= 14; k++) { z.fillStyle = `rgb(${[0, 0, 0].map(() => 128 + Math.round(100 * Math.sin(k / 14 * 1.570)))})`; blob(z, 1.120 - k * .014); z.fill(); }
+  for (let k = 0; k <= 8; k++) { z.fillStyle = `rgb(${[0, 0, 0].map(() => 228 - k * 8)})`; blob(z, .86 - k * .008, .4); z.fill(); }
+  z.fillStyle = 'rgba(232,232,232,.75)'; penSeed = 3; penDraw(z, BUNNY, cx, cy + r * .36, r / 46, 4.400); z.fillStyle = '#f0f0f0'; penSeed = 3; penDraw(z, BUNNY, cx, cy + r * .36, r / 46, 2.800);
+  x.fillStyle = 'rgba(60,0,6,.5)'; penSeed = 3; penDraw(x, BUNNY, cx, cy + r * .36, r / 46, 1.700);
+}
+function envelope(broken) {
+  const w = Math.min(W - 36, 430), h = w * .7, [c, x] = canvas(w, h), [hc, z] = canvas(w, h), my = h * .56;
+  seed = 900; paperBase(x, z, w, h, '#d9c6a0');
+  crease(x, z, 0, h, w / 2, my - 12, 5, .3); crease(x, z, w, h, w / 2, my - 12, 5, .3);
+  const flap = g => { g.beginPath(); g.moveTo(0, 0); g.lineTo(w / 2 - 16, my - 8); g.quadraticCurveTo(w / 2, my + 4, w / 2 + 16, my - 8); g.lineTo(w, 0); g.closePath(); };
+  x.save(); x.shadowColor = 'rgba(40,20,0,.75)'; x.shadowBlur = 9 * D; x.shadowOffsetY = 3 * D; x.fillStyle = '#dccaa6'; flap(x); x.fill(); x.restore();
+  soft(z, w, h, 1.800, g => { g.fillStyle = '#a8a8a8'; flap(g); g.fill(); });
+  x.fillStyle = INK; penSeed = 21; const s = w / 250, ww = wordWidth('barira') * s; penWord(x, 'barira', (w - ww) / 2, h - 20 * s, s, 1.800);
+  if (!broken) wax(x, z, w / 2, my - 6, w * .105);
+  else for (const [dx, dy, side] of [[-5, -2, 0], [6, 4, 1]]) for (const g of [x, z]) {
+    g.save(); g.beginPath(); const X = w / 2, y0 = my - 60;
+    g.moveTo(X, y0); [[6, 18], [-7, 34], [5, 52], [-4, 70], [3, 120]].forEach(([a, b]) => g.lineTo(X + a, y0 + b)); g.lineTo(side ? w : 0, y0 + 120); g.lineTo(side ? w : 0, y0); g.closePath();
+    g.translate(dx, dy); g.clip(); const dummy = canvas(1, 1)[1]; wax(g === x ? g : dummy, g === z ? g : dummy, X, my - 6, w * .105); g.restore();
+  }
+  return {c, hc, w, h, words: []};
+}
+function lastSheet() {
+  const w = Math.min(W - 18, 470), h = Math.min(H - 84, 640), [c, x] = canvas(w, h), [hc, z] = canvas(w, h);
+  seed = 555; paperBase(x, z, w, h, '#eadcbd'); crease(x, z, 0, h / 2, w, h / 2 + 1, 7, .2);
+  x.fillStyle = INK; penSeed = 31;
+  const mid = (t, y, s, col = INK) => { x.fillStyle = col; const l = layout(t, 9999, s, 0).words, tw = l.at(-1).x + l.at(-1).ww; s = Math.min(s, s * (w - 40) / tw); const q = layout(t, 9999, s, 0).words, qw = q.at(-1).x + q.at(-1).ww; q.forEach(o => penWord(x, o.w, (w - qw) / 2 + o.x, y, s)); };
+  mid('yayayayaya!!', h * .14, 2.200, '#8c0a12'); mid('thanks for making me', h * .24, 1.250); mid('your boyfriend.', h * .305, 1.250);
+  const k = Math.min(w / 190, h / 300); x.fillStyle = INK;
+  penSeed = 8; penDraw(x, BUNNY + FRINGE, w / 2 - 17 * k, h * .62, k * 1.150, 1.150); penSeed = 9; penDraw(x, BUNNY, w / 2 + 17 * k, h * .62, k * 1.150, 1.150); penSeed = 10; penDraw(x, BOARD, w / 2, h * .625, k * 1.150, 1.300);
+  const d = new Date(), month = ['january', 'february', 'march', 'april', 'may', 'june', 'july', 'august', 'september', 'october', 'november', 'december'][d.getMonth()];
+  mid('our first memory.', h * .83, 1.200); mid(`${d.getDate()} ${month} ${d.getFullYear()}`, h * .89, 1); mid('(screenshot this. send it to me.)', h * .955, .8);
+  return {c, hc, w, h, words: []};
+}
+
+/* ================= the light: everything on the table is lit by the match ================= */
+const gl = $('#gl').getContext('webgl2', {antialias: false, alpha: false});
+const FRAG = `#version 300 es
+precision highp float; out vec4 o;
+uniform vec2 R, F; uniform float D, t, L, reach, amb, lean;
+uniform sampler2D N, a, ah, b, bh; uniform vec4 ra, rb; uniform vec2 oa, ob; uniform float na, nb;
+float sd(vec2 p, vec2 h){ vec2 q = abs(p) - h; return length(max(q, 0.)) + min(max(q.x, q.y), 0.); }
+vec2 loc(vec2 p, vec4 r, float a){ p -= r.xy; float c = cos(a), s = sin(a); return vec2(c*p.x + s*p.y, -s*p.x + c*p.y); }
+float nz(vec2 p){ return texture(N, p / 256.).r; }
+float fb(vec2 p){ return nz(p) * .5 + nz(p * 2.1 + 9.) * .28 + nz(p * 4.3 + 3.) * .22; }
+float wood(vec2 p){ float w = fb(vec2(p.x * .03, p.y * .012)) * 9.; return fb(vec2(p.x * .42 + w * 1.3, p.y * .016)) * .7 + .3 * abs(fract(p.x * .012 + w * .4) - .5); }
+void surf(sampler2D C, sampler2D Z, vec2 q, vec2 wh, out vec3 c, out vec3 n){
+  vec2 u = q / wh + .5, e = 1.2 / wh; c = pow(texture(C, u).rgb, vec3(2.2));
+  float hx = texture(Z, u + vec2(e.x, 0)).r - texture(Z, u - vec2(e.x, 0)).r, hy = texture(Z, u + vec2(0, e.y)).r - texture(Z, u - vec2(0, e.y)).r;
+  vec2 g = vec2(nz(q * 1.3 + 1.) - nz(q * 1.3 - 1.), nz(q * 1.3 + 40.) - nz(q * 1.3 + 38.));
+  n = normalize(vec3(-vec2(hx, hy) * 5.5 - g * .10, 1.));
+}
+void main(){
+  vec2 p = vec2(gl_FragCoord.x, R.y * D - gl_FragCoord.y) / D;
+  vec3 col = vec3(0.); vec2 to = F + vec2(0., -26.) - p; float d2 = dot(to, to);
+  float at = max(L / pow(1. + d2 / (reach * reach), 1.9) - .006, 0.);
+  if (at > 0. || amb > 0.) {
+    vec3 c, n; float gloss = 0., sh = 1.;
+    vec2 qa = loc(p, ra, oa.x), qb = loc(p, rb, ob.x), dir = normalize(to + 1e-3);
+    float rough = (nz(p * .9) - .5) * 1.4, da = na > 0. ? sd(qa, ra.zw * .5) + rough : 99., db = nb > 0. ? sd(qb, rb.zw * .5) + rough : 99.;
+    if (da < 0.) surf(a, ah, qa, ra.zw, c, n);
+    else {
+      if (na > 0.) sh *= mix(1., .28, smoothstep(9., -7., sd(loc(p + dir * 8., ra, oa.x), ra.zw * .5)));
+      if (db < 0.) surf(b, bh, qb, rb.zw, c, n);
+      else {
+        if (nb > 0.) sh *= mix(1., .28, smoothstep(9., -7., sd(loc(p + dir * 8., rb, ob.x), rb.zw * .5)));
+        float w = wood(p); c = mix(vec3(.010, .005, .003), vec3(.125, .056, .026), w * w * 1.5);
+        n = normalize(vec3(wood(p - vec2(.8, 0)) - wood(p + vec2(.8, 0)), 0., .55)); gloss = .22;
+      }
+    }
+    gloss = max(gloss, smoothstep(.72, .93, (c.r - c.g) / (c.r + 1e-4)) * step(.02, c.r) * 1.5);
+    vec3 l = normalize(vec3(to, 62.)); float df = max(dot(n, l), 0.);
+    float sp = pow(max(dot(n, normalize(l + vec3(0, 0, 1))), 0.), 46.) * gloss;
+    vec3 warm = mix(vec3(1., .36, .10), vec3(1., .74, .42), smoothstep(.02, .5, at));
+    col = (c * df * 3.4 + sp * .8) * warm * at * sh + c * vec3(.35, .45, .8) * amb;
+  }
+  if (L > .001) {
+    vec2 q = p - F; float s = .75 + .25 * L;
+    float k = clamp(dot(q, vec2(16., 80.)) / 6656., 0., 1.), ds = length(q - vec2(16., 80.) * k);
+    float stick = smoothstep(3.5, 2.6, ds); vec3 wc = mix(vec3(.02, .01, .008), vec3(.72, .36, .12), smoothstep(.06, .22, k)) * (1.15 - .85 * k) * (.7 + .5 * smoothstep(2.6, -2.6, q.x - 16. * k));
+    wc += vec3(1., .22, .03) * smoothstep(.1, .0, k) * .8; col = mix(col, wc * min(L, 1.), stick);
+    float up = -q.y / (66. * s) + .06, wob = (sin(t * 9.) * 1.6 + sin(t * 15.3 + 1.) * 1.1) * up * up + lean * up * up;
+    float wd = 17. * s * pow(max(up, 0.), .55) * pow(max(1. - up, 0.), .8) + .01, x = abs(q.x - wob) / wd;
+    float body = up > 0. && up < 1. ? smoothstep(1., .45, x) : 0., core = up > 0. && up < 1. ? smoothstep(.75, .1, x) * smoothstep(.95, .35, up) * smoothstep(.04, .24, up) : 0.;
+    vec3 fl = mix(vec3(1.5, .72, .16), vec3(1.4, .3, .04), smoothstep(.35, 1., up)); fl = mix(vec3(.10, .2, .9), fl, smoothstep(.05, .26, up));
+    float dimwick = 1. - .55 * smoothstep(.9, .0, x) * smoothstep(.26, .1, up);
+    col += (fl * body * .95 + vec3(1.6, 1.25, .7) * core) * L * dimwick;
+    col += vec3(1., .42, .12) * exp(-length(q + vec2(0., 28.)) / 34.) * .22 * L;
+  }
+  col = 1. - exp(-col * 1.35); o = vec4(pow(col, vec3(1. / 2.2)) + (nz(gl_FragCoord.xy + t * 60.) - .5) * .012, 1.);
+}`;
+let U = {};
+function texture(src, repeat) {
+  const t = gl.createTexture(); gl.bindTexture(gl.TEXTURE_2D, t); gl.texImage2D(gl.TEXTURE_2D, 0, gl.RGBA, gl.RGBA, gl.UNSIGNED_BYTE, src);
+  for (const [k, v] of [[gl.TEXTURE_MIN_FILTER, gl.LINEAR], [gl.TEXTURE_MAG_FILTER, gl.LINEAR], [gl.TEXTURE_WRAP_S, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE], [gl.TEXTURE_WRAP_T, repeat ? gl.REPEAT : gl.CLAMP_TO_EDGE]]) gl.texParameteri(gl.TEXTURE_2D, k, v);
+  return t;
+}
+function setupGL() {
+  const P = gl.createProgram();
+  for (const [type, src] of [[gl.VERTEX_SHADER, '#version 300 es\nvoid main(){ vec2 p = vec2((gl_VertexID << 1) & 2, gl_VertexID & 2); gl_Position = vec4(p * 2. - 1., 0, 1); }'], [gl.FRAGMENT_SHADER, FRAG]]) {
+    const s = gl.createShader(type); gl.shaderSource(s, src); gl.compileShader(s);
+    if (!gl.getShaderParameter(s, gl.COMPILE_STATUS)) throw new Error('light: ' + gl.getShaderInfoLog(s)); gl.attachShader(P, s);
+  }
+  gl.linkProgram(P); gl.useProgram(P);
+  ['R', 'F', 'D', 't', 'L', 'reach', 'amb', 'lean', 'N', 'a', 'ah', 'b', 'bh', 'ra', 'rb', 'oa', 'ob', 'na', 'nb'].forEach(k => U[k] = gl.getUniformLocation(P, k));
+  ['N', 'a', 'ah', 'b', 'bh'].forEach((k, i) => gl.uniform1i(U[k], i)); S.noise = texture(noiseC, true);
+}
+const place = (sh, r = 0) => { sh.tex = texture(sh.c); sh.hgt = texture(sh.hc); sh.x = W / 2; sh.y = (H - 66) / 2 + 6; sh.r = r; return sh; };
+function size() {
+  W = innerWidth; H = innerHeight; D = Math.min(devicePixelRatio || 1, 2);
+  for (const id of ['#gl', '#over']) { const c = $(id); c.width = Math.round(W * D); c.height = Math.round(H * D); }
+}
+
+/* ================= embers, smoke, burning words ================= */
+const ov = $('#over').getContext('2d'); let bits = [], words = [];
+function emit(n, x, y, o = {}) { for (let i = 0; i < n && bits.length < 420; i++) bits.push({x: x + (Math.random() - .5) * (o.w || 4), y: y + (Math.random() - .5) * (o.h || 4), vx: (Math.random() - .5) * (o.v || 26), vy: -(o.up || 34) * (.4 + Math.random()), r: .5 + Math.random() * 1.300, a: 1, d: .3 + Math.random() * .6, smoke: o.smoke, ph: Math.random() * 7}); }
+function burning(word, s, sd2) {           // a word that is alight, drawn once
+  const pad = 34, w = wordWidth(word) * s + pad * 2 + 10, h = 40 * s + pad * 2, [c, x] = canvas(w, h);
+  const stroke = (nib, col) => { const [k, g] = canvas(w, h); g.fillStyle = col; penSeed = sd2; penWord(g, word, pad, pad + 24 * s, s, nib); return k; };
+  const lay = (k, blur, col, a) => { x.save(); x.globalAlpha = a; x.shadowColor = col; x.shadowBlur = blur * D; x.drawImage(k, 0, 0, w, h); x.restore(); };
+  lay(stroke(2, '#7a1602'), 30, '#ff3c00', .55); lay(stroke(1.900, '#c93204'), 7, '#ff5a10', .9); lay(stroke(1.350, '#ff8a2c'), 0, '#000', 1);
+  const hot = stroke(.8, '#ffe0a0'), g = hot.getContext('2d'); g.globalCompositeOperation = 'destination-out'; for (let i = 0; i < w * h / 260; i++) { g.globalAlpha = .5 * Math.random(); g.beginPath(); g.arc(Math.random() * w, Math.random() * h, 2 + Math.random() * 7, 0, 7); g.fill(); } lay(hot, 0, '#000', 1);
+  return {c, w, h, pad, base: pad + 24 * s, s};
+}
+function drawOver(dt) {
+  ov.setTransform(D, 0, 0, D, 0, 0); ov.clearRect(0, 0, W, H);
+  for (const w of words) {
+    const e = ease(w.k), x = lerp(w.fx, w.tx, e), y = lerp(w.fy, w.ty, e) - Math.sin(e * Math.PI) * 26, k = lerp(w.fs, w.ts, e) / w.sp.s, fl = .86 + .09 * Math.sin(S.t * 7 + w.i * 2) + .05 * Math.sin(S.t * 17 + w.i);
+    ov.save(); ov.globalAlpha = fl * w.alpha * (1 - S.gust * .55); ov.translate(x + S.gust * Math.sin(S.t * 60) * 3, y); ov.scale(k, k); ov.beginPath(); ov.rect(-w.sp.pad, -w.sp.base, w.sp.w * w.on, w.sp.h); ov.clip(); ov.drawImage(w.sp.c, -w.sp.pad, -w.sp.base, w.sp.w, w.sp.h); ov.restore();
+    const ww = (w.sp.w - w.sp.pad * 2) * k; if (w.on > 0 && w.on < 1) emit(1, x + ww * w.on, y - 6 * k, {up: 40}); else if (w.on >= 1 && Math.random() < dt * 2.500 * w.alpha) emit(1, x + Math.random() * ww, y - 8 * k, {up: 26});
+  }
+  bits = bits.filter(b => b.a > 0);
+  for (const b of bits) {
+    b.a -= dt * b.d * (b.smoke ? .55 : 1); b.x += (b.vx + Math.sin(S.t * 2 + b.ph) * 12 + S.gust * 260) * dt; b.y += b.vy * dt; if (b.a <= 0) continue;
+    if (b.smoke) { b.r += dt * 9; const g = ov.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r * 3); g.addColorStop(0, `rgba(150,150,170,${b.a * .055})`); g.addColorStop(1, 'rgba(150,150,170,0)'); ov.fillStyle = g; ov.beginPath(); ov.arc(b.x, b.y, b.r * 3, 0, 7); ov.fill(); }
+    else { ov.fillStyle = `rgba(255,${120 + b.a * 110 | 0},${50 + b.a * 60 | 0},${b.a})`; ov.beginPath(); ov.arc(b.x, b.y, b.r, 0, 7); ov.fill(); }
+  }
+}
+
+/* ================= sound, all made here ================= */
+let ac, out, reverb;
+function sound() {
+  if (ac) return; const C = window.AudioContext || window.webkitAudioContext; if (!C) return; ac = new C(); out = ac.createGain(); out.gain.value = .8; out.connect(ac.destination);
+  reverb = ac.createConvolver(); const n = ac.sampleRate * 3 | 0, buf = ac.createBuffer(2, n, ac.sampleRate); for (let c = 0; c < 2; c++) { const d = buf.getChannelData(c); for (let i = 0; i < n; i++) d[i] = (Math.random() * 2 - 1) * Math.pow(1 - i / n, 2.800); } reverb.buffer = buf; const g = ac.createGain(); g.gain.value = .42; reverb.connect(g).connect(out);
+}
+function hiss(dur, f, q, vol, type = 'bandpass', attack = .01) { if (!ac) return; const n = ac.sampleRate * dur | 0, b = ac.createBuffer(1, n, ac.sampleRate), d = b.getChannelData(0); for (let i = 0; i < n; i++) d[i] = Math.random() * 2 - 1; const s = ac.createBufferSource(), fl = ac.createBiquadFilter(), g = ac.createGain(), t = ac.currentTime; s.buffer = b; fl.type = type; fl.frequency.value = f; fl.Q.value = q; g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + attack); g.gain.exponentialRampToValueAtTime(.0001, t + dur); s.connect(fl).connect(g).connect(out); s.start(); }
+function note(m, vol = .12, dur = 4.500) { if (!ac) return; const f = 440 * 2 ** ((m - 69) / 12), t = ac.currentTime, lp = ac.createBiquadFilter(), g = ac.createGain(); lp.type = 'lowpass'; lp.frequency.setValueAtTime(1500, t); lp.frequency.exponentialRampToValueAtTime(300, t + dur); g.gain.setValueAtTime(0, t); g.gain.linearRampToValueAtTime(vol, t + .018); g.gain.exponentialRampToValueAtTime(.0001, t + dur); [[1, 1], [2, .32], [3, .1], [4.010, .05]].forEach(([h, a]) => { const o = ac.createOscillator(), og = ac.createGain(); o.frequency.value = f * h; og.gain.value = a; o.connect(og).connect(lp); o.start(t); o.stop(t + dur); }); lp.connect(g); g.connect(out); g.connect(reverb); }
+const strike = () => { hiss(.35, 3400, .8, .5); setTimeout(() => hiss(1.100, 700, .5, .4, 'bandpass', .12), 160); buzz(30); };
+const paper = () => { hiss(.5, 2600, .4, .12, 'bandpass', .2); setTimeout(() => hiss(.3, 4200, .5, .08, 'bandpass', .08), 220); };
+const TUNE = [[38, 57, 65], [62], [69], [65], [34, 58, 65], [62], [70], [], [41, 57, 60], [65], [72], [69], [36, 55, 64], [60], [67], []];
+let step = 0, nextNote = 0, playing = false;
+
+/* ================= the hand ================= */
+addEventListener('pointermove', e => { S.T = [e.clientX - 16, e.clientY - 80]; }); addEventListener('pointerdown', e => { S.T = [e.clientX - 16, e.clientY - 80]; S.held = true; }); addEventListener('contextmenu', e => e.preventDefault());
+
+/* ================= every frame ================= */
+let last = 0;
+function frame(now) {
+  requestAnimationFrame(frame); const dt = Math.min(.05, (now - last) / 1000 || 0); last = now; S.t += dt;
+  for (const w of [...tweens]) { w.t += dt; const k = clamp(w.t / w.dur); w.fn(k); if (k >= 1) { tweens.delete(w); w.done(); } }
+  const idle = S.held ? 0 : 1, tx = S.T[0] + idle * Math.sin(S.t * .7) * 14, ty = clamp(S.T[1], 40, H - 30) + idle * Math.cos(S.t * .5) * 9, q = 1 - Math.exp(-dt * 11), vx = (tx - S.F[0]) * q;
+  S.F[0] += vx; S.F[1] += (ty - S.F[1]) * q; S.lean += (clamp(-vx / Math.max(dt, .008) * .05, -26, 26) - S.lean) * (1 - Math.exp(-dt * 7));
+  if (S.read && S.L > .5) for (const w of S.read) if (!w.lit) { const wx = A.x - A.w / 2 + w.x + w.ww / 2, wy = A.y - A.h / 2 + w.y - 6; w.near = (w.near || 0) + (Math.hypot(wx - S.F[0], wy - (S.F[1] - 26)) < S.reach * 1.350 ? dt : 0); if (w.near > .3) w.lit = 1; }
+  if (S.L > .4 && Math.random() < dt * 1.500) { emit(1, S.F[0], S.F[1] - 50, {up: 50}); if (ac && Math.random() < .7) hiss(.03, 1800 + Math.random() * 2500, 2, .1); }
+  if (playing && ac && ac.currentTime > nextNote) { nextNote = ac.currentTime + .78; TUNE[step++ % TUNE.length].forEach((m, i) => note(m, i ? .06 : .085)); }
+  const fl = S.L * (1 + .05 * Math.sin(S.t * 11) + .04 * Math.sin(S.t * 23 + 2) + .03 * Math.sin(S.t * 5.300));
+  gl.viewport(0, 0, W * D, H * D); gl.uniform2f(U.R, W, H); gl.uniform2f(U.F, S.F[0], S.F[1]); for (const [k, v] of [['D', D], ['t', S.t % 1000], ['L', fl], ['reach', S.reach], ['amb', S.amb], ['lean', S.lean]]) gl.uniform1f(U[k], v);
+  [[A, 'a', 1], [B, 'b', 3]].forEach(([s, k, i]) => { gl.uniform1f(U['n' + k], s ? 1 : 0); gl.activeTexture(gl.TEXTURE0 + i); gl.bindTexture(gl.TEXTURE_2D, s ? s.tex : S.noise); gl.activeTexture(gl.TEXTURE0 + i + 1); gl.bindTexture(gl.TEXTURE_2D, s ? s.hgt : S.noise); if (s) { gl.uniform4f(U['r' + k], s.x, s.y, s.w, s.h); gl.uniform2f(U['o' + k], s.r, 0); } });
+  gl.activeTexture(gl.TEXTURE0); gl.bindTexture(gl.TEXTURE_2D, S.noise); gl.drawArrays(gl.TRIANGLES, 0, 3);
+  drawOver(dt);
+}
+
+/* ================= small handwriting on screen ================= */
+function pen(text, s = 1, col = '#b98a5c', max = W - 40) {
+  penSeed = 17; const l = layout(text, max - 12, s, 25 * s), w = Math.max(...l.words.map(o => o.x + o.ww)) + 12, [c, x] = canvas(w, l.h + 6 * s); c.className = 'pen'; c.style.width = w + 'px'; c.setAttribute('role', 'img'); c.setAttribute('aria-label', text);
+  const rows = {}; l.words.forEach(o => rows[o.y] = Math.max(rows[o.y] || 0, o.x + o.ww)); x.fillStyle = col; l.words.forEach(o => penWord(x, o.w, 6 + o.x + (w - 12 - rows[o.y]) / 2, 21 * s + o.y, s)); return c;
+}
+function press(text, s, col) { const b = document.createElement('button'); b.setAttribute('aria-label', text); b.append(pen(text, s, col)); ui.append(b); return new Promise(r => b.onclick = r); }
+const clear = (cls = '') => { ui.replaceChildren(); ui.className = cls; };
+
+/* ================= the night ================= */
+async function story() {
+  A = place(envelope(false), -.05); A.y = H * .46; const cracked = envelope(true); [0, 1, 2].forEach(i => sheets.push(letterSheet(i)));
+  S.F = S.T = [W * .5, H * .3];
+  clear('mid'); ui.append(pen('lights band kar do. headphones laga lo.', 1.050)); await wait(1.200); await press('match jalao', 1.450, '#ffb36b');
+  sound(); strike(); clear(); S.held = false; S.T = [W * .5 + 30, H * .3]; emit(26, S.F[0], S.F[1], {v: 190, up: 110});
+  await tween(.35, k => S.L = k * 1.700); await tween(.9, k => S.L = lerp(1.700, 1, ease(k))); playing = true;
+  await wait(1); await press('kholo', 1.300, '#ffb36b');
+  hiss(.09, 1500, 1, .6); buzz(20); A.tex = texture(cracked.c); A.hgt = texture(cracked.hc); clear(); await wait(.9);
+  for (let i = 0; i < 3; i++) await turn(i);
+  await dark(); await question();
+}
+async function turn(i) {
+  B = place(sheets[i], [.012, -.014, .008][i]); clear(); paper(); const y = A.y, r = A.r, side = i % 2 ? 1 : -1;
+  await tween(1.100, k => { const e = ease(k); A.y = y + (H + 90) * e * e; A.x = W / 2 + side * 60 * e; A.r = r + side * .22 * e; }); A = B; B = null; S.read = A.words;
+  if (!i) { const h = pen('ungli se match hilao', 1); ui.append(h); }
+  const begun = S.t; while (!(S.read.filter(w => w.lit).length >= S.read.length * .93 || S.t - begun > 40)) await wait(.2);
+  if (i < 2) { await wait(.8); clear(); await press('agla safha', 1.150, '#ffb36b'); } else { await wait(2.600); clear(); } S.read = null;
+}
+async function dark() {                     // the match burns out
+  playing = false; for (const v of [.45, .95, .3, .7, .15]) await tween(.16, k => S.L = lerp(S.L, v, k)); hiss(.6, 900, .4, .2); await tween(.5, k => S.L = .15 * (1 - k)); S.L = 0;
+  for (let i = 0; i < 26; i++) { emit(1, S.F[0], S.F[1], {smoke: true, up: 46, v: 8}); await wait(.06); }
+  await wait(2);
+}
+async function question() {
+  const marks = sheets.flatMap((s, i) => s.words.filter(w => w.mark).map(w => ({...w, X: W / 2 - s.w / 2 + w.x, Y: (H - 66) / 2 + 6 - s.h / 2 + w.y})));
+  const rows = [['will', 'you'], ['be', 'my'], ['girlfriend', '?']], ts = Math.min((W - 60) / (wordWidth('girlfriend') + 14), 3.100), top = H * .24, gap = 34 * ts; let n = 0;
+  const used = [];
+  rows.forEach((row, r) => { const sp = 8 * ts, tw = row.reduce((a, w) => a + wordWidth(w) * ts, 0) + (r < 2 ? sp : 0); let x = (W - tw) / 2; row.forEach(w => { const m = marks[n], q = w === '?'; if (!q) { let y = m.Y; while (used.some(u => Math.abs(u - y) < 34)) y += 36; used.push(y); m.Y = y; } words.push({i: n, sp: burning(w, ts, q ? 9 : m.seed), fx: q ? x + 4 * ts : m.X, fy: q ? top + r * gap : m.Y, fs: q ? ts : m.s, tx: q ? x + 4 * ts : x, ty: top + r * gap, ts, k: q ? 1 : 0, on: 0, alpha: 1}); x += wordWidth(w) * ts + sp * (r < 2); if (!q) n++; }); });
+  for (const w of words.slice(0, 5)) { note([57, 60, 64, 67, 72][w.i], .16, 6); buzz(12); await tween(1, k => w.on = k); await wait(.45); }
+  await wait(1); note(41, .16, 8); note(53, .1, 8); await Promise.all(words.slice(0, 5).map((w, i) => wait(i * .13).then(() => tween(1.900, k => w.k = k))));
+  note(77, .13, 7); note(65, .1, 7); await tween(.5, k => words[5].on = k); await wait(1.100); playing = true; ask();
+}
+function ask() {
+  let n = 0; clear('ask'); const row = document.createElement('div'); row.className = 'row'; const yes = document.createElement('button'), no = document.createElement('button'), say = document.createElement('div');
+  const dress = (b, t, s, c) => { b.setAttribute('aria-label', t); b.replaceChildren(pen(t, s, c)); }; dress(yes, 'yes', 1.900, '#ffc27a'); dress(no, 'no', 1.500, '#b98a5c'); row.append(yes, no); ui.append(row, say);
+  no.onclick = () => { const i = Math.min(n, NO_LINES.length - 1); n++; buzz([60, 40, 90]); hiss(.5, 500, .5, .35, 'bandpass', .1); S.gust = 1; tween(.7, k => S.gust = 1 - k); row.classList.remove('shake'); void row.offsetWidth; row.classList.add('shake'); dress(yes, 'yes', 1.900 + Math.min(n, 5) * .5, '#ffc27a'); say.replaceChildren(pen(NO_LINES[i], .92, '#c79a6c', Math.min(W - 40, 420))); };
+  yes.onclick = () => yay();
+}
+async function yay() {
+  clear(); buzz([40, 60, 40, 60, 160]); [53, 60, 65, 69, 72, 77].forEach((m, i) => setTimeout(() => note(m, .14, 6), i * 95));
+  words.forEach(w => emit(34, w.tx + (w.sp.w - 68) / 2, w.ty - 10, {w: w.sp.w - 68, h: 30, up: 120, v: 130})); tween(1.200, k => words.forEach(w => w.alpha = 1 - k)).then(() => words = []);
+  await wait(1.300); A = place(lastSheet(), -.018); S.held = false; S.F = S.T = [W * .8, H * .3]; strike(); S.reach = 102; const big = Math.max(W, 420) * .85;
+  tween(2.600, k => S.reach = lerp(102, big, ease(k))); await tween(.5, k => S.L = k * 1.150);
+  for (let i = 0; i < 9; i++) { emit(7, Math.random() * W, H + 6, {w: W, up: 170, v: 40}); await wait(.35); }
+  await press('ab slow dance. in the dark.', 1.050, '#ffb36b'); film();
+}
+async function film() {
+  clear(); playing = false; paper(); const y = A.y; tween(1, k => { A.y = y + (H + 90) * k * k; }); await tween(1.400, k => { S.reach = lerp(S.reach, 70, k); S.L = lerp(S.L, .75, k); }); A = null; S.T = [W * .5 + 10, H * .84];
+  clear('mid'); const f = document.createElement('iframe'); f.id = 'film'; f.title = 'slow dancing in the dark'; f.allow = 'autoplay; encrypted-media; picture-in-picture; fullscreen'; f.referrerPolicy = 'strict-origin-when-cross-origin'; f.src = `https://www.youtube-nocookie.com/embed/${SONG}?autoplay=1&playsinline=1&rel=0`; ui.append(f, pen('tumhara gaana. hamara dance.', 1.100, '#d9a06a'));
+  await press('letter wapas dikhao', .85, '#94704e'); clear(); A = place(lastSheet(), -.018); S.held = false; S.T = [W * .8, H * .3]; tween(1.400, k => { S.reach = lerp(70, Math.max(W, 420) * .85, k); S.L = lerp(.75, 1.150, k); });
+}
+
+if (gl) { size(); setupGL(); requestAnimationFrame(frame); story(); }
+else { const d = document.createElement('div'); d.id = 'plain'; LETTER.flat().forEach(t => { const p = document.createElement('p'); p.textContent = t.replace(/\*/g, ''); d.append(p, document.createElement('br')); }); const q = document.createElement('h1'); q.textContent = 'will you be my girlfriend?'; d.append(q); document.body.replaceChildren(d); }
+</script></body></html>
